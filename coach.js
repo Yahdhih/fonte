@@ -115,16 +115,55 @@ const RUN_KEYS = ['easy', 'long', 'int', 'mill'];
 const at0 = (t, n = 0) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).getTime(); };
 const slot = t => (new Date(t).getDay() + 6) % 7; // lundi = 0
 /* Départ mercredi. Footings les jours de Push : le plus loin possible de la prochaine séance jambes. */
-const defaultWeek = p => [[5], [], [0, 'easy'], [1], [2], [3, 'easy'], [4]].map(([i, r]) => ({ t: i == null ? null : p[i] || null, r: r || null }));
+const H = 18 * 60, RH = 8 * 60; // heures par défaut, en minutes : muscu le soir, course le matin
+const cleanWeek = w => w.map(x => {
+  const at = (v, d) => Number.isInteger(v) && v >= 0 && v < 1440 ? v : d;
+  return { t: typeof x?.t === 'string' ? x.t : null, r: RUN_KEYS.includes(x?.r) ? x.r : null, h: at(x?.h, H), rh: at(x?.rh, RH) };
+});
+const defaultWeek = p => cleanWeek([[5], [], [0, 'easy'], [1], [2], [3, 'easy'], [4]].map(([i, r]) => ({ t: p[i], r })));
+/* db.week : semaine type. db.plans : semaines modifiées à part, rangées par date du lundi. */
+const wkey = t => { const d = new Date(at0(t, -slot(t))), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+const weekOf = t => db.plans[wkey(t)] || db.week;
 function planAt(t) {
-  if (db.skip === at0(t)) return { t: null, r: null };
-  const x = db.week[slot(t)]; return { t: db.templates.find(y => y.id === x.t) || null, r: x.r };
+  const x = weekOf(t)[slot(t)], off = db.skip === at0(t);
+  return { t: !off && db.templates.find(y => y.id === x.t) || null, r: off ? null : x.r, h: x.h, rh: x.rh };
+}
+const HOUR = { t: 'h', r: 'rh' };
+const lenOf = (x, k, t) => k === 't' ? sessionMin(db.templates.find(y => y.id === x.t) || { items: [] }) : { long: 60, int: 40 }[x.r] || runMin(t);
+const blk = (x, k, t) => Math.max(45, lenOf(x, k, t)); // place occupée dans la grille
+/* Évite que muscu et course du même jour se chevauchent : l'élément déplacé se cale avant ou après l'autre. */
+function settle(x, k, t) {
+  const o = k === 't' ? 'r' : 't', a = HOUR[k], b = HOUR[o], n = blk(x, k, t);
+  x[a] = Math.max(0, Math.min(Math.floor((1440 - n) / 15) * 15, x[a]));
+  if (!x[o]) return;
+  const s = x[b], e = s + blk(x, o, t);
+  if (x[a] >= e || x[a] + n <= s) return;
+  const up = Math.floor((s - n) / 15) * 15, down = Math.ceil(e / 15) * 15;
+  x[a] = up >= 0 && (x[a] < s || down + n > 1440) ? up : down;
+}
+/* Déplace une séance dans une semaine. Si le jour d'arrivée est pris, les deux échangent leur jour. */
+function moveIn(week, from, to, k, h, mon) {
+  const a = week[from], b = week[to], f = HOUR[k], other = from !== to ? b[k] : null, bh = b[f];
+  if (from !== to) { a[k] = other; if (other) a[f] = bh; b[k] = null; }
+  return v => { b[k] = v; b[f] = h; settle(b, k, at0(mon, to)); if (other) settle(a, k, at0(mon, from)); return other; };
+}
+function moveOnce(t, to, k, h) {
+  const mon = at0(t, -slot(t)), key = wkey(t), w = db.plans[key] ||= cleanWeek(db.week);
+  if (db.skip && wkey(db.skip) === key) { w[slot(db.skip)].t = w[slot(db.skip)].r = null; db.skip = null; }
+  const v = w[slot(t)][k]; return { v, other: moveIn(w, slot(t), to, k, h, mon)(v), h: w[to][HOUR[k]] };
+}
+/* Même déplacement, reporté dans la semaine type. */
+function moveAlways(from, to, k, h, v) {
+  const at = db.week[from][k] === v ? from : db.week.findIndex(x => x[k] === v);
+  moveIn(db.week, at < 0 ? to : at, to, k, h, at0(Date.now(), -slot(Date.now())))(v);
 }
 const doneAt = t => { const a = at0(t), b = at0(t, 1), f = l => l.filter(x => x.start >= a && x.start < b); return { w: f(db.workouts), r: f(db.runs) }; };
 const runMin = t => Math.min(35, 20 + 5 * Math.floor(Math.max(0, at0(t) - db.t0) / (14 * 864e5)));
 /* Décale tout le programme d'un jour. today : la séance du jour est repoussée à demain. */
 function shiftWeek(today) {
-  db.week = db.week.map((_, i) => db.week[(i + 6) % 7]);
+  const turn = w => w.map((_, i) => w[(i + 6) % 7]), k = wkey(Date.now());
+  db.week = turn(db.week);
+  for (const p in db.plans) if (p >= k) db.plans[p] = turn(db.plans[p]);
   if (today) db.skip = at0(Date.now());
   db.from = at0(Date.now(), today ? 1 : 0);
 }

@@ -96,7 +96,9 @@ function migrate(d) {
   }
   d.runs = Array.isArray(d.runs) ? d.runs.filter(x => x && typeof x.id === 'string' && [x.start, x.sec, x.km].every(Number.isFinite) && x.sec > 0) : [];
   d.run ??= null;
-  d.week = Array.isArray(d.week) && d.week.length === 7 ? d.week.map(x => ({ t: typeof x?.t === 'string' ? x.t : null, r: RUN_KEYS.includes(x?.r) ? x.r : null })) : defaultWeek(d.prog);
+  d.week = Array.isArray(d.week) && d.week.length === 7 ? cleanWeek(d.week) : defaultWeek(d.prog);
+  const old = wkey(at0(Date.now(), -28));
+  d.plans = Object.fromEntries(Object.entries(d.plans && typeof d.plans === 'object' ? d.plans : {}).filter(([k, w]) => /^\d{4}-\d\d-\d\d$/.test(k) && k >= old && Array.isArray(w) && w.length === 7).map(([k, w]) => [k, cleanWeek(w)]));
   if (!Number.isFinite(d.t0)) d.t0 = at0(Date.now());
   if (!Number.isFinite(d.from)) d.from = at0(Date.now());
   if (!Array.isArray(d.weights)) d.weights = [];
@@ -188,6 +190,7 @@ function render() {
   $('#app').innerHTML = v;
   $('#tabs').innerHTML = Object.entries(TABS).map(([k, l]) =>
     `<button data-act="tab" data-k="${k}" ${({ history: 'prog', settings: 'home' }[ui.tab] || ui.tab) === k ? 'aria-current="page"' : ''}>${k === 'home' && (db.active || db.run) ? 'En cours' : l}</button>`).join('');
+  $('#moved').hidden = !ui.moved; $('#moved').innerHTML = ui.moved ? movedBar(ui.moved) : '';
   bindChart();
   tick();
 }
@@ -196,15 +199,18 @@ const goalTxt = (i, pre) => i.reps ? `${pre}${esc(i.reps)} ${timed(i.ex) ? 's' :
 const cap = t => t[0].toUpperCase() + t.slice(1);
 const tplLine = t => `${t.items.reduce((n, i) => n + i.sets, 0)} séries, environ ${sessionMin(t)} min`;
 const runLine = (r, t) => `${RUNS[r].name}${r === 'easy' || r === 'mill' ? `, ${runMin(t)} min` : ''}`;
+const hm = m => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+/* Course placée moins de 6 h avant la muscu : elle fatigue la séance. */
+const near = p => p.t && p.r && p.rh < p.h && p.h - p.rh - 30 < 360 ? 'Cours plutôt après la muscu, ou au moins 6 h avant.' : '';
 function homeView() {
   const now = Date.now(), p = planAt(now), d = doneAt(now), tm = at0(now, 1), q = planAt(tm);
-  const next = [q.t?.name, q.r && runLine(q.r, tm)].filter(Boolean).join(' + ') || 'Repos';
+  const next = [q.t && `${q.t.name} à ${hm(q.h)}`, q.r && `${runLine(q.r, tm)} à ${hm(q.rh)}`].filter(Boolean).join(' + ') || 'Repos';
   return `<div class="row"><h1>Séance</h1><button class="link" data-act="tab" data-k="settings">Réglages</button></div>
     <p class="soft">${cap(day(now, { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
-    <div class="card today">${d.w.length ? `<h2>${esc(d.w[0].name)} terminée</h2><p class="soft">Récupère bien.</p>` : p.t ? `<h2>${esc(p.t.name)}</h2><p class="soft">${tplLine(p.t)}</p>
+    <div class="card today">${d.w.length ? `<h2>${esc(d.w[0].name)} terminée</h2><p class="soft">Récupère bien.</p>` : p.t ? `<h2>${esc(p.t.name)}</h2><p class="soft">Prévue à ${hm(p.h)}. ${tplLine(p.t)}</p>
         <div class="strip">${p.t.items.map(i => `<button data-act="info" data-id="${esc(i.ex)}" aria-label="${esc(exo(i.ex).name)}">${thumb(exo(i.ex))}</button>`).join('')}</div>
         <button class="btn main" data-act="start" data-id="${esc(p.t.id)}">Démarrer ${esc(p.t.name)}</button>` : `<h2>Repos</h2><p class="soft">Tes muscles se construisent aussi aujourd’hui. Une marche suffit.</p>`}
-      ${p.r && !d.r.length ? `<div class="runline"><p><b>${runLine(p.r, now)}</b><br><span class="soft">${p.t ? 'Après la muscu, ou mieux à 6 h d’écart.' : ''}</span></p><button class="btn" data-act="run-start" data-k="${p.r}">Courir</button></div>` : d.r.length ? '<p class="soft">Course du jour faite.</p>' : ''}</div>
+      ${p.r && !d.r.length ? `<div class="runline"><p><b>${runLine(p.r, now)}</b><br><span class="soft">Prévue à ${hm(p.rh)}.${p.t && near(p) ? ' ' + near(p) : ''}</span></p><button class="btn" data-act="run-start" data-k="${p.r}">Courir</button></div>` : d.r.length ? '<p class="soft">Course du jour faite.</p>' : ''}</div>
     <p class="soft">Demain : ${esc(next)}</p>
     ${coach().map(c => `<div class="card tip"><h3>${esc(c[0])}</h3><p class="soft">${esc(c[1])}</p>${c[2] ? `<button class="link" data-act="${c[3]}">${c[2]}</button>` : ''}</div>`).join('')}
     <div class="row" style="margin-top:14px"><button class="btn" data-act="start">Séance vide</button><button class="btn" style="margin:0" data-act="run-pick">Autre course</button></div>
@@ -226,21 +232,90 @@ function calView() {
     ${ui.at && ui.at !== today ? '<p style="text-align:center"><button class="link" data-act="cal-go" data-t="0">Revenir à aujourd’hui</button></p>' : ''}
     ${month ? `<div class="month">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<span>${x}</span>`).join('')}${'<i></i>'.repeat(slot(a))}${days.map(t => { const x = doneAt(t), p = planAt(t); return `<button data-act="day" data-t="${t}" class="${t === today ? 'now' : ''}" aria-label="${day(t)}">${new Date(t).getDate()}<em>${x.w.length ? '<u class="w"></u>' : t >= today && p.t ? '<u class="w plan"></u>' : ''}${x.r.length ? '<u class="r"></u>' : t >= today && p.r ? '<u class="r plan"></u>' : ''}</em></button>`; }).join('')}</div>
       <p class="soft legend"><u class="w"></u> Muscu <u class="r"></u> Course. Rond plein : fait. Rond vide : prévu.</p>`
-    : days.map(t => { const x = doneAt(t), p = planAt(t), past = t < today;
-      const lines = [...x.w.map(w => `<b>${esc(w.name)}</b><small>Faite, ${mins(w)} min</small>`), ...x.r.map(r => `<b>${RUNS[r.type]?.name || 'Course'}</b><small>Faite${r.km ? `, ${kmTxt(r.km)} km` : ''}</small>`),
-        ...(!past && !x.w.length && p.t ? [`<b>${esc(p.t.name)}</b><small>${[...new Set(p.t.items.flatMap(i => exo(i.ex).m1))].slice(0, 4).join(', ')}</small>`] : []), ...(!past && !x.r.length && p.r ? [`<b>${runLine(p.r, t)}</b><small>${p.t ? 'Après la muscu ou à 6 h d’écart' : 'Allure tranquille'}</small>`] : [])];
-      return `<button class="card dayrow ${t === today ? 'now' : ''}" data-act="day" data-t="${t}"><span class="date">${day(t, { weekday: 'short' })}<b class="num">${new Date(t).getDate()}</b></span><span>${lines.map(l => `<span class="line">${l}</span>`).join('') || `<span class="line soft">${past ? 'Rien noté' : 'Repos'}</span>`}</span></button>`; }).join('')}
+    : weekGrid(days, today)}
     <details class="card"><summary>Pourquoi cet ordre ?</summary><p class="soft">Chaque muscle travaille deux fois, avec environ 3 jours entre les deux. Les footings tombent les jours de Push, à deux jours des prochaines jambes. Les méta-analyses montrent que la course ne freine pas la prise de muscle en général, et que l’interférence est plus faible quand elle est séparée de la muscu d’au moins 6 h.</p></details>`;
 }
+/* Grille de la semaine : jours en colonnes, heures en lignes. */
+const HPX = 40, SHORT = { easy: 'Footing', long: 'Longue', int: 'Fractio.', mill: 'Tapis' };
+let grid0 = 360; // première minute affichée
+function weekGrid(days, today) {
+  const evs = [], clock = t => { const d = new Date(t); return d.getHours() * 60 + d.getMinutes(); };
+  days.forEach((t, c) => {
+    const x = doneAt(t), p = planAt(t), plan = t >= today;
+    for (const w of x.w) evs.push({ c, k: 't', m: clock(w.start), n: mins(w), name: w.name, act: `data-act="open-wo" data-id="${esc(w.id)}"`, done: 1 });
+    for (const r of x.r) evs.push({ c, k: 'r', m: clock(r.start), n: r.sec / 60, name: SHORT[r.type] || 'Course', act: `data-act="run-open" data-id="${esc(r.id)}"`, done: 1 });
+    if (plan && p.t && !x.w.length) evs.push({ c, k: 't', m: p.h, n: sessionMin(p.t), name: p.t.name, act: `data-act="day" data-t="${t}" data-k="t"` });
+    if (plan && p.r && !x.r.length) evs.push({ c, k: 'r', m: p.rh, n: lenOf(p, 'r', t), name: SHORT[p.r], act: `data-act="day" data-t="${t}" data-k="r"` });
+  });
+  for (const e of evs) e.n = Math.min(240, Math.max(45, e.n));
+  evs.sort((a, b) => a.m - b.m).forEach((e, i) => { e.half = evs.slice(0, i).some(o => o.c === e.c && !o.half && o.m + o.n > e.m); });
+  grid0 = Math.floor(Math.min(360, ...evs.map(e => e.m)) / 60) * 60;
+  const hours = Array.from({ length: 24 - grid0 / 60 }, (_, i) => grid0 / 60 + i), y = m => (m - grid0) / 60 * HPX, now = Date.now();
+  return `<div class="week"><div class="wkhead"><i></i>${days.map(t => `<button data-act="day" data-t="${t}" class="${t === today ? 'now' : ''}" aria-label="${day(t, { weekday: 'long', day: 'numeric', month: 'long' })}">${day(t, { weekday: 'short' }).replace('.', '')}<b class="num">${new Date(t).getDate()}</b></button>`).join('')}</div>
+    <div class="wk" style="height:${hours.length * HPX}px;--row:${HPX}px" data-now="${days.indexOf(today)}">
+      ${hours.map((h, i) => `<span class="hr num" style="top:${i * HPX}px">${i ? h + ' h' : ''}</span>`).join('')}
+      ${days.includes(today) ? `<i class="nowcol" style="--c:${slot(today)}"></i>` : ''}
+      ${evs.map(e => `<button class="ev ${e.k} ${e.done ? 'done' : 'plan'} ${e.half ? 'half' : ''}" ${e.act} style="--c:${e.c};top:${y(e.m)}px;height:${e.n / 60 * HPX}px" aria-label="${esc(e.name)}, ${day(days[e.c], { weekday: 'long' })} à ${hm(e.m)}${e.done ? ', faite' : ''}"><b>${esc(e.name)}</b><span class="num">${e.done ? '✓ ' : ''}${hm(e.m)}</span></button>`).join('')}
+      ${days.includes(today) && clock(now) >= grid0 ? `<i class="nowline" style="--c:${slot(today)};top:${y(clock(now))}px"></i>` : ''}
+      <div id="dragtip" class="num" hidden></div></div></div>
+    <p class="soft">Pose ton doigt sur une séance et glisse-la vers une autre heure ou un autre jour. Touche-la pour voir le détail.</p>`;
+}
+const movedBar = m => `<div class="row"><b>${esc(m.name)}, ${day(m.t, { weekday: 'short' })} ${hm(m.h)}</b><span><button data-act="move-undo">Annuler</button><button data-act="move-all">Chaque semaine</button></span></div><p>${esc(m.note)}</p>`;
+function dropEvent(t, k, to, h) {
+  const day1 = at0(t, to - slot(t)), done = doneAt(day1)[k === 't' ? 'w' : 'r'].length;
+  if (done) { render(); return toast(k === 't' ? 'Séance déjà faite ce jour-là' : 'Course déjà faite ce jour-là'); }
+  const undo = clone({ week: db.week, plans: db.plans, skip: db.skip ?? null }), m = moveOnce(t, to, k, h), nameOf = v => k === 't' ? db.templates.find(x => x.id === v)?.name : SHORT[v];
+  const swap = m.other && nameOf(m.other);
+  save(); ui.moved = { undo, k, v: m.v, from: slot(t), to, t: day1, h: m.h, name: nameOf(m.v) || 'Séance', note: near(planAt(day1)) || (swap ? `Échangée avec ${swap}` : 'Cette semaine seulement') };
+  render();
+}
+/* Glisser au doigt : départ immédiat, aimanté au quart d'heure. */
+let drag = null, dragged = -1e3;
+function dragMove() {
+  const d = drag, r = d.box.getBoundingClientRect(), g = 32, w = (r.width - g) / 7;
+  d.c = Math.max(d.min, Math.min(6, Math.floor((d.x - r.left - g) / w)));
+  d.m = Math.max(grid0, Math.min(Math.floor((1440 - d.n) / 15) * 15, grid0 + Math.round((d.y - d.dy - r.top) / HPX * 4) * 15));
+  const top = (d.m - grid0) / 60 * HPX, tip = $('#dragtip');
+  d.el.style.setProperty('--c', d.c); d.el.style.top = top + 'px'; d.el.querySelector('span').textContent = hm(d.m);
+  tip.hidden = false; tip.textContent = `${day(at0(d.t, d.c - slot(d.t)), { weekday: 'short' }).replace('.', '')} ${hm(d.m)}`;
+  tip.style.top = top - 46 + 'px'; tip.style.left = Math.max(46, Math.min(r.width - 46, g + (d.c + .5) * w)) + 'px';
+}
+function dragLoop() {
+  if (!drag?.on) return;
+  const low = $('#dock').getBoundingClientRect().top, up = 100 - drag.y, down = drag.y - low + 40, f = x => Math.min(6, 1 + x / 8); // défile près des bords, si le doigt va dans ce sens
+  const v = up > 0 && drag.y < drag.y0 ? -f(up) : down > 0 && drag.y > drag.y0 + 10 ? f(down) : 0;
+  if (v) { scrollBy(0, v); dragMove(); }
+  requestAnimationFrame(dragLoop);
+}
+function dragEnd(ok) {
+  const d = drag; drag = null; if (!d?.on) return;
+  dragged = performance.now();
+  ok && (d.c !== slot(d.t) || d.m !== d.m0) ? dropEvent(d.t, d.k, d.c, d.m) : render();
+}
+document.addEventListener('pointerdown', e => {
+  const el = e.target.closest('.ev.plan'); if (!el || drag || !e.isPrimary || e.button) return;
+  const t = +el.dataset.t, k = el.dataset.k, p = planAt(t), box = el.parentElement;
+  drag = { el, box, t, k, id: e.pointerId, m0: p[HOUR[k]], x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, dy: e.clientY - el.getBoundingClientRect().top, n: Math.round(el.offsetHeight / HPX * 60), min: Math.max(0, +box.dataset.now) };
+  try { el.setPointerCapture(e.pointerId); } catch {}
+});
+document.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  drag.x = e.clientX; drag.y = e.clientY;
+  if (!drag.on) { if (Math.hypot(drag.x - drag.x0, drag.y - drag.y0) < 7) return; drag.on = true; drag.el.classList.remove('half'); drag.el.classList.add('drag'); requestAnimationFrame(dragLoop); }
+  dragMove();
+});
+document.addEventListener('pointerup', e => { if (drag?.id === e.pointerId) dragEnd(true); });
+document.addEventListener('pointercancel', e => { if (drag?.id === e.pointerId) dragEnd(false); });
+
 function daySheet(t) {
   const x = doneAt(t), today = at0(Date.now()), name = day(t, { weekday: 'long' }), p = planAt(t);
   if (t < today) return x.w.length || x.r.length ? openSheet(`<h2>${cap(day(t, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2><div class="list">${x.w.map(w => `<button data-act="open-wo" data-id="${esc(w.id)}">${esc(w.name)}</button>`).join('')}${x.r.map(r => `<button data-act="run-open" data-id="${esc(r.id)}">${RUNS[r.type]?.name || 'Course'}</button>`).join('')}</div><button class="btn" data-act="close">Fermer</button>`) : toast('Rien noté ce jour-là');
-  const w = db.week[slot(t)];
+  const w = weekOf(t)[slot(t)], hour = (k, m) => `<label class="row"><span>Heure</span><input class="text small wide" type="time" data-in="week" data-t="${t}" data-f="${k}" value="${hm(m).padStart(5, '0')}"></label>`;
   openSheet(`<h2>${cap(day(t, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
     ${p.t ? `<p class="soft">${tplLine(p.t)}</p><p>${p.t.items.map(i => `${i.sets} × ${esc(exo(i.ex).name)}`).join('<br>')}</p>` : ''}
     <h3 style="margin-top:16px">Tous les ${name}s</h3><div class="list">
-      <label class="row"><span>Muscu</span><select class="text small wide" data-in="week" data-t="${t}" data-f="t"><option value="">Repos</option>${db.templates.map(y => `<option value="${esc(y.id)}" ${y.id === w.t ? 'selected' : ''}>${esc(y.name)}</option>`).join('')}</select></label>
-      <label class="row"><span>Course</span><select class="text small wide" data-in="week" data-t="${t}" data-f="r"><option value="">Aucune</option>${RUN_KEYS.map(k => `<option value="${k}" ${k === w.r ? 'selected' : ''}>${RUNS[k].name}</option>`).join('')}</select></label></div>
+      <label class="row"><span>Muscu</span><select class="text small wide" data-in="week" data-t="${t}" data-f="t"><option value="">Repos</option>${db.templates.map(y => `<option value="${esc(y.id)}" ${y.id === w.t ? 'selected' : ''}>${esc(y.name)}</option>`).join('')}</select></label>${hour('h', w.h)}
+      <label class="row"><span>Course</span><select class="text small wide" data-in="week" data-t="${t}" data-f="r"><option value="">Aucune</option>${RUN_KEYS.map(k => `<option value="${k}" ${k === w.r ? 'selected' : ''}>${RUNS[k].name}</option>`).join('')}</select></label>${hour('rh', w.rh)}</div>
     ${t === today && p.t && !x.w.length && !db.active && !db.run ? `<button class="btn main" data-act="start-close" data-id="${esc(p.t.id)}">Démarrer ${esc(p.t.name)}</button><button class="btn" data-act="skip">Pas aujourd’hui : décaler d’un jour</button>` : ''}
     <button class="btn" data-act="close">Fermer</button>`);
 }
@@ -751,6 +826,8 @@ const actions = {
   day: d => daySheet(+d.t),
   'cal-go': d => go({ tab: 'cal', m: ui.m, at: +d.t }),
   'cal-mode': () => go({ tab: 'cal', m: ui.m === 'mois' ? '' : 'mois', at: ui.at }),
+  'move-undo'() { Object.assign(db, ui.moved.undo); ui.moved = null; save(); render(); },
+  'move-all'() { const m = ui.moved; moveAlways(m.from, m.to, m.k, m.h, m.v); ui.moved = null; save(); render(); toast('Appliqué à chaque semaine'); },
   'start-close': d => { closeSheet(); actions.start(d); },
   shift() { shiftWeek(false); save(); render(); toast('Programme décalé d’un jour'); },
   skip() { closeSheet(); shiftWeek(true); save(); render(); toast('Séance repoussée à demain'); },
@@ -780,7 +857,7 @@ const actions = {
   },
   import: () => $('#file').click(),
 };
-document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) actions[b.dataset.act](b.dataset, b); });
+document.addEventListener('click', e => { if (performance.now() - dragged < 80 && !e.target.closest('#moved')) return; const b = e.target.closest('[data-act]'); if (b) actions[b.dataset.act](b.dataset, b); });
 
 document.addEventListener('input', e => {
   const { in: k, i, j } = e.target.dataset, v = e.target.value;
@@ -790,7 +867,11 @@ document.addEventListener('input', e => {
   else if (k === 'treps') ui.tpl.items[i].reps = v.trim();
   else if (k === 'body') { db.body[e.target.dataset.f] = e.target.dataset.f === 'act' ? +v : v; save(); $('#plan').innerHTML = planHtml(); }
   else if (k === 'rest') { db.settings.rest = +v; save(); }
-  else if (k === 'week') { db.week[slot(+e.target.dataset.t)][e.target.dataset.f] = v || null; if (db.skip === +e.target.dataset.t) db.skip = null; save(); render(); }
+  else if (k === 'week') {
+    const t = +e.target.dataset.t, f = e.target.dataset.f, hour = f === 'h' || f === 'rh', [a, b] = v.split(':'); if (hour && !v) return;
+    for (const w of new Set([db.week, weekOf(t)])) w[slot(t)][f] = hour ? a * 60 + +b : v || null;
+    if (db.skip === t) db.skip = null; ui.moved = null; save(); render();
+  }
   else if (k === 'search') {
     const root = e.target.closest('dialog, main'), q = fold(v.trim());
     root.querySelectorAll('[data-name]').forEach(b => b.hidden = !b.dataset.name.includes(q));
