@@ -2,13 +2,13 @@
   color-scheme: light dark;
   --bg: #e9ecef; --card: #fbfcfc; --field: #e4e8ec; --line: #d0d6dc;
   --ink: #171b21; --soft: #59636f; --blue: #1d5bc4; --on-blue: #fff;
-  --green: #1c7a46; --green-bg: #d5ecdd; --gold: #8a5a00; --gold-bg: #fbe7b0; --red: #b8292f;
+  --green: #1c7a46; --green-bg: #d5ecdd; --gold: #8a5a00; --gold-bg: #fbe7b0; --red: #b8292f; --orange: #d9640f;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #15191f; --card: #1f252d; --field: #2b333d; --line: #38424e;
     --ink: #eef1f4; --soft: #a0abb7; --blue: #78aaf8; --on-blue: #0d1a2e;
-    --green: #6fcf97; --green-bg: #1d3b2b; --gold: #f2c04c; --gold-bg: #42351a; --red: #ff8a86;
+    --green: #6fcf97; --green-bg: #1d3b2b; --gold: #f2c04c; --gold-bg: #42351a; --red: #ff8a86; --orange: #ff9b4a;
   }
 }
 * { box-sizing: border-box; }
@@ -183,3 +183,25 @@ summary { font-weight: 600; min-height: 28px; }
 #moved .row { font-size: 15px; }
 #moved span { flex: none; }
 .ev b { font-size: 10.5px; letter-spacing: -.02em; }
+/* année */
+.yearcard { padding: 8px 0 12px 12px; }
+.yearcard .row { padding-right: 4px; }
+.yearcard h3 { font-size: 16px; }
+.yearnav { flex: none; }
+.yearbox { display: flex; gap: 6px; }
+.ydays { display: grid; grid-template-rows: repeat(7, 13px); gap: 3px; padding-top: 18px; color: var(--soft); font-size: 10px; line-height: 13px; }
+.year { position: relative; overflow-x: auto; scrollbar-width: none; padding-bottom: 3px; -webkit-overflow-scrolling: touch; }
+.year::-webkit-scrollbar { display: none; }
+.ymonths { display: grid; grid-template-columns: repeat(54, 13px); gap: 3px; height: 18px; color: var(--soft); font-size: 11px; line-height: 14px; }
+.ymonths span { grid-row: 1; white-space: nowrap; width: 0; }
+.ygrid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 13px); grid-auto-columns: 13px; gap: 3px; width: max-content; padding-right: 12px; }
+.ygrid > * { border-radius: 3px; background: var(--field); }
+.ygrid .later { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.ygrid .void { visibility: hidden; }
+.ygrid .w, .ylegend .w { background: var(--green); }
+.ygrid .r, .ylegend .r { background: var(--orange); }
+.ygrid .both, .ylegend .both { background: linear-gradient(135deg, var(--green) 50%, var(--orange) 50%); }
+.ygrid .now { box-shadow: 0 0 0 2px var(--blue); }
+.ylegend { margin-top: 10px; font-size: 14px; }
+.ylegend u { width: 12px; height: 12px; border: 0; border-radius: 3px; margin-left: 10px; }
+.ylegend u:first-child { margin-left: 0; }

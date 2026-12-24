@@ -191,6 +191,7 @@ function render() {
   $('#tabs').innerHTML = Object.entries(TABS).map(([k, l]) =>
     `<button data-act="tab" data-k="${k}" ${({ history: 'prog', settings: 'home' }[ui.tab] || ui.tab) === k ? 'aria-current="page"' : ''}>${k === 'home' && (db.active || db.run) ? 'En cours' : l}</button>`).join('');
   $('#moved').hidden = !ui.moved; $('#moved').innerHTML = ui.moved ? movedBar(ui.moved) : '';
+  const yr = $('.year'), cur = yr?.querySelector('.now'); if (cur) yr.scrollLeft = cur.offsetLeft - yr.clientWidth / 2;
   bindChart();
   tick();
 }
@@ -233,7 +234,24 @@ function calView() {
     ${month ? `<div class="month">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<span>${x}</span>`).join('')}${'<i></i>'.repeat(slot(a))}${days.map(t => { const x = doneAt(t), p = planAt(t); return `<button data-act="day" data-t="${t}" class="${t === today ? 'now' : ''}" aria-label="${day(t)}">${new Date(t).getDate()}<em>${x.w.length ? '<u class="w"></u>' : t >= today && p.t ? '<u class="w plan"></u>' : ''}${x.r.length ? '<u class="r"></u>' : t >= today && p.r ? '<u class="r plan"></u>' : ''}</em></button>`; }).join('')}</div>
       <p class="soft legend"><u class="w"></u> Muscu <u class="r"></u> Course. Rond plein : fait. Rond vide : prévu.</p>`
     : weekGrid(days, today)}
+    ${yearGrid(ui.y || new Date(ref).getFullYear(), today)}
     <details class="card"><summary>Pourquoi cet ordre ?</summary><p class="soft">Chaque muscle travaille deux fois, avec environ 3 jours entre les deux. Les footings tombent les jours de Push, à deux jours des prochaines jambes. Les méta-analyses montrent que la course ne freine pas la prise de muscle en général, et que l’interférence est plus faible quand elle est séparée de la muscu d’au moins 6 h.</p></details>`;
+}
+/* Année d'un coup d'œil : une colonne par semaine, un carré par jour, coloré quand c'est fait. */
+function yearGrid(y, today) {
+  const done = cached('days', () => { const m = {}; for (const [k, l] of [['w', db.workouts], ['r', db.runs]]) for (const x of l) (m[at0(x.start)] ||= {})[k] = 1; return m; });
+  const first = new Date(y, 0, 1).getTime(), off = slot(first), n = Math.round((Date.UTC(y + 1, 0) - Date.UTC(y, 0)) / 864e5);
+  let count = 0;
+  const cells = Array.from({ length: n }, (_, i) => {
+    const t = at0(first, i), d = done[t], c = (d ? (d.w && d.r ? 'both' : d.w ? 'w' : 'r') : t > today ? 'later' : '') + (t === today ? ' now' : '');
+    if (!d) return `<i class="${c}"></i>`;
+    count++; return `<button class="${c}" data-act="day" data-t="${t}" aria-label="${day(t)}, ${d.w ? 'muscu' : ''}${d.w && d.r ? ' et ' : ''}${d.r ? 'course' : ''}"></button>`;
+  }).join('');
+  const months = Array.from({ length: 12 }, (_, m) => `<span style="grid-column:${Math.floor((off + Math.round((Date.UTC(y, m) - Date.UTC(y, 0)) / 864e5) + (m ? 6 : 0)) / 7) + 1}">${day(new Date(y, m, 1), { month: 'short' }).replace('.', '')}</span>`).join('');
+  return `<div class="card yearcard"><div class="row"><h3>${y} : ${plural(count, 'jour')} d’activité</h3><span class="yearnav"><button class="icon" data-act="year-go" data-y="${y - 1}" aria-label="Année ${y - 1}">‹</button><button class="icon" data-act="year-go" data-y="${y + 1}" aria-label="Année ${y + 1}">›</button></span></div>
+    <div class="yearbox"><div class="ydays"><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
+      <div class="year"><div class="ymonths">${months}</div><div class="ygrid">${'<i class="void"></i>'.repeat(off)}${cells}</div></div></div>
+    <p class="soft ylegend"><u class="w"></u> Muscu <u class="r"></u> Course <u class="both"></u> Les deux</p></div>`;
 }
 /* Grille de la semaine : jours en colonnes, heures en lignes. */
 const HPX = 40, SHORT = { easy: 'Footing', long: 'Longue', int: 'Fractio.', mill: 'Tapis' };
@@ -824,6 +842,7 @@ const actions = {
   },
   zoom({ id }) { const e = exo(id), z = $('#zoom'); z.innerHTML = `<h2>${esc(e.name)}</h2>${anim(e)}<p>Touche pour fermer</p>`; z.showModal(); },
   day: d => daySheet(+d.t),
+  'year-go': d => { ui.y = +d.y; ui.moved = null; render(); },
   'cal-go': d => go({ tab: 'cal', m: ui.m, at: +d.t }),
   'cal-mode': () => go({ tab: 'cal', m: ui.m === 'mois' ? '' : 'mois', at: ui.at }),
   'move-undo'() { Object.assign(db, ui.moved.undo); ui.moved = null; save(); render(); },
