@@ -515,6 +515,7 @@ function bodyView() {
       <div class="list" style="margin-top:10px">${[...db.weights].reverse().slice(0, 30).map(x => `<div class="row num"><span>${day(x.t)}</span><span><b>${kg(x.kg)} kg</b> <button class="link danger" data-act="weigh-del" data-t="${x.t}">Supprimer</button></span></div>`).join('')}</div>` : ''}`;
 }
 
+const APP = 9; // même numéro que VERSION dans sw.js
 function settingsView() {
   const x = db.settings.exported;
   return `<button class="link" data-act="tab" data-k="home">‹ Séance</button><h1>Réglages</h1><h2>Repos entre les séries</h2>
@@ -523,6 +524,7 @@ function settingsView() {
     <p class="soft">${x ? 'Dernier export : ' + day(x, { day: 'numeric', month: 'long', year: 'numeric' }) : 'Aucun export pour l’instant'}</p>
     <button class="btn main" style="margin-top:14px" data-act="export">Exporter mes données</button>
     <button class="btn" data-act="import">Importer une sauvegarde</button><input type="file" id="file" accept=".json,application/json" hidden>
+    <h2>Mise à jour</h2><p class="soft">Version ${APP}. L’appli se met à jour seule quand tu l’ouvres avec internet.</p><button class="btn" style="margin-top:14px" data-act="update">Chercher une mise à jour</button>
     <h2>Crédits</h2><p class="soft">Illustrations : <a href="https://github.com/everkinetic/data">Everkinetic</a>, licence <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.fr">CC BY-SA 4.0</a> (développé épaules haltères : <a href="https://creativecommons.org/licenses/by-sa/3.0/deed.fr">3.0</a>, via wger).</p>`;
 }
 
@@ -874,6 +876,12 @@ const actions = {
       db.settings.exported = Date.now(); save(); render();
     } catch (e) { if (e.name !== 'AbortError') toast('Export impossible'); }
   },
+  async update() {
+    if (!reg) return toast('Mise à jour indisponible ici');
+    toast('Recherche en cours');
+    try { await reg.update(); toast(reg.installing || reg.waiting || fresh ? 'Nouvelle version trouvée, elle s’installe' : 'Tu as la dernière version'); }
+    catch { toast('Pas de connexion, réessaie plus tard'); }
+  },
   import: () => $('#file').click(),
 };
 document.addEventListener('click', e => { if (performance.now() - dragged < 80 && !e.target.closest('#moved')) return; const b = e.target.closest('[data-act]'); if (b) actions[b.dataset.act](b.dataset, b); });
@@ -920,4 +928,14 @@ document.addEventListener('focusout', () => document.body.classList.remove('typi
 
 save(); render(); awake(); gps();
 navigator.storage?.persist?.().catch(() => {});
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+/* Mise à jour : cherchée à chaque retour dans l'appli, appliquée dès que rien n'est en cours. */
+const SW = navigator.serviceWorker;
+let reg = null, fresh = false;
+const busy = () => db.active || db.run || ui.draft || ui.tpl || ui.moved || drag || sheet.open || $('#zoom').open || document.body.classList.contains('typing') || [...document.querySelectorAll('#app input.text')].some(i => i.id === 'kg' && i.value);
+const applyUpdate = () => { if (fresh && !busy()) { fresh = false; save(); location.reload(); } };
+if (SW) {
+  if (SW.controller) SW.addEventListener('controllerchange', () => { fresh = true; busy() ? toast('Mise à jour prête, appliquée dès que tu as fini') : applyUpdate(); });
+  SW.register('sw.js', { updateViaCache: 'none' }).then(x => { reg = x; }).catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { applyUpdate(); reg?.update().catch(() => {}); } });
+  document.addEventListener('click', () => setTimeout(applyUpdate, 400));
+}
