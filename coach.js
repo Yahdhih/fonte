@@ -159,17 +159,41 @@ function moveAlways(from, to, k, h, v) {
 }
 const doneAt = t => { const a = at0(t), b = at0(t, 1), f = l => l.filter(x => x.start >= a && x.start < b); return { w: f(db.workouts), r: f(db.runs) }; };
 const runMin = t => Math.min(35, 20 + 5 * Math.floor(Math.max(0, at0(t) - db.t0) / (14 * 864e5)));
-/* Décale tout le programme d'un jour. today : la séance du jour est repoussée à demain. */
-function shiftWeek(today) {
-  const turn = w => w.map((_, i) => w[(i + 6) % 7]), k = wkey(Date.now());
-  db.week = turn(db.week);
-  for (const p in db.plans) if (p >= k) db.plans[p] = turn(db.plans[p]);
-  if (today) db.skip = at0(Date.now());
-  db.from = at0(Date.now(), today ? 1 : 0);
+/* ----- file d'attente : une séance non faite reste la prochaine, et la suite recule ----- */
+const peek = t => ({ ...weekOf(t)[slot(t)] });
+const setDay = (t, x) => { (db.plans[wkey(t)] ||= cleanWeek(db.week))[slot(t)] = { ...x }; };
+/* Une semaine à part identique à la semaine type ne sert à rien. */
+const tidy = () => { for (const k in db.plans) if (JSON.stringify(db.plans[k]) === JSON.stringify(db.week)) delete db.plans[k]; };
+/* Repousse d'un jour tout ce qui est prévu à partir du jour t, semaines modifiées comprises. */
+function shiftFrom(t) {
+  const mon = at0(t, -slot(t)), last = Object.keys(db.plans).filter(k => k >= wkey(t)).sort().pop(), old = [];
+  if (last) for (let i = 0; ; i++) { const d = at0(mon, i); if (wkey(d) > last && wkey(at0(d, -7)) > last) break; old.push([d, peek(d)]); }
+  db.week = db.week.map((_, i) => db.week[(i + 6) % 7]);
+  old.forEach(([d, x], i) => setDay(d, d <= t ? x : old[i - 1][1]));
+  tidy();
 }
-function missed() {
-  const y = at0(Date.now(), -1); if (y < db.from) return null;
-  const p = planAt(y).t; return p && !doneAt(y).w.length && !doneAt(Date.now()).w.length ? p : null;
+/* La séance w correspond-elle à ce modèle ? Une séance libre compte si elle reprend la moitié des exercices. */
+function isTpl(w, t) {
+  if (w.tpl && db.templates.some(y => y.id === w.tpl)) return w.tpl === t.id;
+  return w.name === t.name || t.items.length > 0 && t.items.filter(i => w.items.some(x => x.ex === i.ex)).length >= t.items.length / 2;
+}
+/* Règle les jours passés, un par un, jusqu'à hier. */
+function catchUp() {
+  const today = at0(Date.now()); let first = null, n = 0;
+  for (let d = Math.max(db.from, at0(today, -400)); d < today; d = at0(d, 1)) {
+    const x = planAt(d).t, done = doneAt(d), extra = done.w.filter(w => !x || !isTpl(w, x)), miss = x && extra.length === done.w.length;
+    const next = extra.map(w => db.templates.find(t => isTpl(w, t))).filter(Boolean).map(t => [1, 2, 3, 4, 5, 6, 7].map(i => at0(d, i)).find(k => peek(k).t === t.id)).filter(Boolean);
+    if (miss) {
+      const to = next.shift(); first ||= x.name; n++;
+      if (to) { // une autre séance du programme a été faite à la place : elle laisse sa case
+        const run = []; for (let k = d; k <= to; k = at0(k, 1)) run.push(peek(k));
+        run.slice(0, -1).forEach((y, i) => setDay(at0(d, i + 1), y));
+      } else shiftFrom(d);
+      const t = at0(d, 1); if (done.r.length && peek(t).r) setDay(t, { ...peek(t), r: null }); // course déjà faite
+    }
+    for (const k of next) setDay(k, { ...peek(k), t: null }); // séances faites en avance
+  }
+  tidy(); db.from = today; db.slid = n ? { t: today, n, name: first } : null;
 }
 
 /* ---------- bilan ---------- */
@@ -195,8 +219,8 @@ function weightTrend() {
 }
 /* Conseils du moment : [titre, texte, libellé du bouton, action]. */
 function coach() {
-  const out = [], m = missed(), w = db.weights.length ? db.weights[db.weights.length - 1].kg : 0, tr = weightTrend(), goal = num(db.body.goal);
-  if (m) out.push([`${m.name} manquée hier`, 'Reprends-la aujourd’hui et décale la suite d’un jour, plutôt que de la sauter.', 'Décaler d’un jour', 'shift']);
+  const out = [], m = db.slid, w = db.weights.length ? db.weights[db.weights.length - 1].kg : 0, tr = weightTrend(), goal = num(db.body.goal);
+  if (m?.t === at0(Date.now()) && !doneAt(m.t).w.length) out.push([`${m.name} t’attendait`, `Elle n’a pas été faite, donc elle reste la prochaine. ${m.n > 1 ? `Toute la suite est décalée de ${m.n} jours` : 'La suite est décalée d’un jour'}, rien n’est sauté.`]);
   if (tr != null && goal && w > goal && Date.now() - (db.body.adjAt || 0) > 14 * 864e5) {
     const pct = tr / w * 100;
     if (pct > -.2) out.push(['Ton poids ne baisse pas', 'Ta dépense réelle est sans doute plus faible que l’estimation. J’abaisse ton objectif d’environ 110 kcal par jour.', 'Ajuster', 'adj-down']);

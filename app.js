@@ -101,6 +101,7 @@ function migrate(d) {
   d.plans = Object.fromEntries(Object.entries(d.plans && typeof d.plans === 'object' ? d.plans : {}).filter(([k, w]) => /^\d{4}-\d\d-\d\d$/.test(k) && k >= old && Array.isArray(w) && w.length === 7).map(([k, w]) => [k, cleanWeek(w)]));
   if (!Number.isFinite(d.t0)) d.t0 = at0(Date.now());
   if (!Number.isFinite(d.from)) d.from = at0(Date.now());
+  if (!Number.isFinite(d.slid?.n) || typeof d.slid.name !== 'string') d.slid = null;
   if (!Array.isArray(d.weights)) d.weights = [];
   d.weights = d.weights.filter(x => x && Number.isFinite(x.t) && Number.isFinite(x.kg));
   if (!d.body || typeof d.body !== 'object') d.body = { sex: 'h', age: '', height: '', goal: '', act: 1.5 };
@@ -180,6 +181,7 @@ const go = next => { ui = next; render(); scrollTo(0, 0); };
 const TABS = { home: 'Séance', cal: 'Calendrier', prog: 'Progrès', exos: 'Exercices', body: 'Poids' };
 
 function render() {
+  if (db.from < at0(Date.now()) && !db.active && !db.run) { catchUp(); ui.moved = null; save(); }
   const v = ui.draft ? editor(ui.draft, true)
     : ui.tpl ? tplView(ui.tpl)
     : ui.wo ? workoutView(db.workouts.find(w => w.id === ui.wo))
@@ -515,7 +517,7 @@ function bodyView() {
       <div class="list" style="margin-top:10px">${[...db.weights].reverse().slice(0, 30).map(x => `<div class="row num"><span>${day(x.t)}</span><span><b>${kg(x.kg)} kg</b> <button class="link danger" data-act="weigh-del" data-t="${x.t}">Supprimer</button></span></div>`).join('')}</div>` : ''}`;
 }
 
-const APP = 9; // même numéro que VERSION dans sw.js
+const APP = 10; // même numéro que VERSION dans sw.js
 function settingsView() {
   const x = db.settings.exported;
   return `<button class="link" data-act="tab" data-k="home">‹ Séance</button><h1>Réglages</h1><h2>Repos entre les séries</h2>
@@ -850,8 +852,7 @@ const actions = {
   'move-undo'() { Object.assign(db, ui.moved.undo); ui.moved = null; save(); render(); },
   'move-all'() { const m = ui.moved; moveAlways(m.from, m.to, m.k, m.h, m.v); ui.moved = null; save(); render(); toast('Appliqué à chaque semaine'); },
   'start-close': d => { closeSheet(); actions.start(d); },
-  shift() { shiftWeek(false); save(); render(); toast('Programme décalé d’un jour'); },
-  skip() { closeSheet(); shiftWeek(true); save(); render(); toast('Séance repoussée à demain'); },
+  skip() { const t = at0(Date.now()); closeSheet(); shiftFrom(t); db.skip = t; save(); render(); toast('Séance repoussée à demain'); },
   'adj-down'() { db.body.adj = (db.body.adj || 0) - 150; db.body.adjAt = Date.now(); save(); go({ tab: 'body' }); toast('Calories ajustées'); },
   'adj-up'() { db.body.adj = (db.body.adj || 0) + 150; db.body.adjAt = Date.now(); save(); go({ tab: 'body' }); toast('Calories ajustées'); },
   more: () => { ui.n = (ui.n || 40) + 40; render(); },
@@ -936,6 +937,6 @@ const applyUpdate = () => { if (fresh && !busy()) { fresh = false; save(); locat
 if (SW) {
   if (SW.controller) SW.addEventListener('controllerchange', () => { fresh = true; busy() ? toast('Mise à jour prête, appliquée dès que tu as fini') : applyUpdate(); });
   SW.register('sw.js', { updateViaCache: 'none' }).then(x => { reg = x; }).catch(() => {});
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { applyUpdate(); reg?.update().catch(() => {}); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (db.from < at0(Date.now()) && !busy()) render(); applyUpdate(); reg?.update().catch(() => {}); } });
   document.addEventListener('click', () => setTimeout(applyUpdate, 400));
 }
